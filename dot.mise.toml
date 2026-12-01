@@ -1,8 +1,8 @@
 [settings]
 # ---- 自動インストール系 ----
-not_found_auto_install   = false
-auto_install             = false
-exec_auto_install        = false
+not_found_auto_install   = true
+auto_install             = true
+exec_auto_install        = true
 
 # ---- バージョンファイル & 警告系 ----
 idiomatic_version_file_enable_tools = ["ruby", "node"]
