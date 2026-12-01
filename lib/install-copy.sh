@@ -7,11 +7,12 @@
 # git の作業ディレクトリには影響しない。コピー側の変更は scripts/tools/writeback.sh で書き戻す。
 
 INSTALL_DIR="$HOME/.local/share/arch-jp-setup"
+INSTALL_BASE_FILE=".arch-jp-setup-base"
 
 # src の内容で INSTALL_DIR を置き換える（既存のコピーは上書き）
 # git 管理下なら追跡ファイル + ignore されていない未追跡ファイルだけを対象にする
 copy_to_install_dir() {
-    local src="$1" tmp
+    local src="$1" tmp base_commit=""
     src="$(cd "$src" && pwd)"
 
     if [ "$src" = "$INSTALL_DIR" ]; then
@@ -21,6 +22,10 @@ copy_to_install_dir() {
     mkdir -p "$(dirname "$INSTALL_DIR")"
     tmp="$(mktemp -d "${INSTALL_DIR}.new.XXXXXX")"
     if git -C "$src" rev-parse --is-inside-work-tree &>/dev/null; then
+        # 未コミットの内容を含むコピーは、安全な書き戻し元として扱わない。
+        if [ -z "$(git -C "$src" status --porcelain)" ]; then
+            base_commit="$(git -C "$src" rev-parse HEAD)"
+        fi
         git -C "$src" ls-files -z --cached --others --exclude-standard \
             | while IFS= read -r -d '' path; do
                 # 作業ツリーで削除済みの追跡ファイルは除く
@@ -32,6 +37,12 @@ copy_to_install_dir() {
             | tar -C "$tmp" -xf -
     else
         tar -C "$src" --exclude=.git -cf - . | tar -C "$tmp" -xf -
+    fi
+
+    # 古い記録や非 Git 配布物に含まれる記録を引き継がない。
+    rm -f "$tmp/$INSTALL_BASE_FILE"
+    if [ -n "$base_commit" ]; then
+        printf '%s\n' "$base_commit" >"$tmp/$INSTALL_BASE_FILE"
     fi
 
     rm -rf "$INSTALL_DIR"

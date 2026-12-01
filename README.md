@@ -29,6 +29,15 @@ dotfiles のインストール先は `~/.local/share/arch-jp-setup`。
 
 利用中の設定（インストール用コピー）を編集した場合は、次のコマンドで作業ディレクトリへ書き戻す。
 書き戻し先に未コミットの変更がある場合は中止するため、先にコミットまたは退避しておく。
+さらにリモートを取得し、HEAD が upstream の最新コミットおよびコピー時のコミットと
+一致することを確認する。リモートの取得に失敗した場合も中止する。
+
+コピー時のコミットは、クリーンな Git 作業ディレクトリから配置したときだけ記録される。
+記録のない旧コピーや、配置後にリポジトリが進んだコピーは書き戻せない。
+必要な編集を別の場所へ退避・手動で統合し、クリーンな最新版から再配置する。
+再配置はコピー側を置き換えるため、編集の退避より先に行わないこと。
+この確認は更新後の `writeback.sh` に適用される。旧コピー内のスクリプトを使い続けず、
+移行時はリポジトリ側の `scripts/tools/writeback.sh` を使用する。
 
 ```bash
 bash ~/.local/share/arch-jp-setup/scripts/tools/writeback.sh ~/Projects/arch-jp-setup
@@ -39,7 +48,7 @@ bash ~/.local/share/arch-jp-setup/scripts/tools/writeback.sh ~/Projects/arch-jp-
 | コマンド | 内容 |
 | --- | --- |
 | `bash scripts/link-configs.sh` | `~/.local/share/arch-jp-setup` へコピーし直して dotfiles を張り直す（`setup.sh` は実行しない） |
-| `bash ~/.local/share/arch-jp-setup/scripts/tools/writeback.sh <作業ディレクトリ>` | コピー側で編集した内容を git の作業ディレクトリへ書き戻す（書き戻し先に未コミットの変更があれば中止） |
+| `bash ~/.local/share/arch-jp-setup/scripts/tools/writeback.sh <作業ディレクトリ>` | コピー側の編集を書き戻す。書き戻し先がクリーンで、HEAD・取得した最新の upstream・コピー時のコミットがすべて一致する場合のみ実行 |
 | `bash scripts/tools/check-private.sh [<ファイル>...]` | 個人情報（`/home/<ユーザー>`、ユーザー名、`~/.config/arch-jp-setup/private-words` の語）を検査する。引数なしではリポジトリ全体（追跡済み＋ gitignore 対象外の未追跡ファイル）が対象 |
 | `bash scripts/tools/check-private.sh --staged [<ファイル>...]` | ステージ済みの内容を検査する。ファイル指定なしではステージ済みの変更ファイルが対象 |
 | `sudo bash scripts/tools/setup-br0.sh [<インターフェース>]` | 有線 LAN の上に libvirt 用のブリッジ `br0` を作る |
