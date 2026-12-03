@@ -122,16 +122,17 @@ enabled = true
 behavior_order = [ "cmatrix", "screen-off" ]
 pre_action_fade_seconds = 2.0
 
-    [idle.behavior.screen-off]
-    action = "screen_off"
-    enabled = false
-    timeout = 900.0
+[idle.behavior.screen-off]
+action = "screen_off"
+enabled = false
+timeout = 900.0
 
-    # 全画面 cmatrix (操作で resume_command により終了)。画面は消さないので DPMS 由来の HDMI 再接続ループは起きない
-    [idle.behavior.cmatrix]
-    action = "command"
-    enabled = true
-    timeout = 900.0
-    # 全画面になる前に起動すると小さい画面サイズのまま描くので、少し待ってから cmatrix を起動する
-    command = "bash ~/.config/niri/launch.sh terminal --class screensaver --bare -- sh -c 'sleep 0.5; exec cmatrix -s -b'"
-    resume_command = "pkill -x cmatrix"
+# 全画面 cmatrix (操作で resume_command により終了)。画面は消さないので DPMS 由来の HDMI 再接続ループは起きない
+[idle.behavior.cmatrix]
+action = "command"
+# 2026-12-03 wscreensavers (systemd user service) に乗り換えたため無効化
+enabled = false
+timeout = 900.0
+# 全画面になる前に起動すると小さい画面サイズのまま描くので、少し待ってから cmatrix を起動する
+command = "bash ~/.config/niri/launch.sh terminal --class screensaver --bare -- sh -c 'sleep 0.5; exec cmatrix -s -b'"
+resume_command = "pkill -x cmatrix"
