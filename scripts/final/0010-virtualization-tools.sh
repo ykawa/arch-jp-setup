@@ -25,9 +25,8 @@ echo ""
 echo "Installing virtualization tools..."
 paru -S --needed --noconfirm \
     qemu-full \
-    libvirt \
     virt-manager \
-    virt-viewer \
+    swtpm \
     cloud-utils \
     guestfs-tools \
     dnsmasq \
