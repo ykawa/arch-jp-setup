@@ -55,13 +55,15 @@ window-rule {
 window-rule {
     match app-id=r#"MComix"#
     open-floating true
-    default-column-width { fixed 1600; }
-    default-window-height { fixed 1200; }
-    default-floating-position x=280 y=80 relative-to="bottom-left"
+    default-column-width {}
+    // default-column-width { fixed 1600; }
+    // default-window-height { fixed 1200; }
+    // default-floating-position x=280 y=80 relative-to="bottom-left"
 }
 
 window-rule {
     match app-id=r#"virt-manager"# title=r#"^QEMU/KVM .*$"#
+    open-floating true
     default-column-width {}
 }
 
@@ -70,12 +72,6 @@ window-rule {
     match app-id="galculator"
     open-floating true
     default-column-width {}
-}
-
-// Slack: open at 50% width
-window-rule {
-    match app-id=r#"^slack$"#
-    default-column-width { proportion 0.5; }
 }
 
 // Screensaver (Noctalia idle → 主ターミナルを app-id screensaver で開いて cmatrix)
@@ -91,5 +87,11 @@ window-rule {
     open-floating true
     open-focused false
     default-floating-position x=0 y=80 relative-to="bottom"
-    geometry-corner-radius 0
+    geometry-corner-radius 30
+}
+
+window-rule {
+  match app-id=r#"^io.github.celluloid_player.Celluloid"#
+  open-floating true
+  default-column-width {}
 }
