@@ -2,7 +2,7 @@
 # スクリーンセーバー wscreensavers（Wayland ネイティブ）と画面ロック swaylock-plugin / swaylock-effects を入れ、wscreensavers のユーザーサービスを有効にする
 # Noctalia の cmatrix スクリーンセーバー（dot.config/noctalia/config.toml の idle.behavior.cmatrix）は無効にしてある
 # 放置 15 分で wscreensavers がセーバーを出し（ロックはしない）、30 分で Noctalia の idle.behavior.swaylock が
-# ~/.config/swaylock-plugin/lock-screen.sh でロックする（背景で cmatrix が動く。足りない物があれば swaylock-effects で固定背景）
+# ~/.config/swaylock-plugin/lock-screen.sh でロックする（背景で lock-bg.sh が選んだ端末アニメーションが動く。足りない物があれば swaylock-effects で固定背景）
 # swaylock / swaylock-plugin の設定（dot.config/swaylock, dot.config/swaylock-plugin）は 0050-link-configs.sh がリンクする
 set -e
 
@@ -22,10 +22,12 @@ fi
 
 echo ""
 echo "Installing swaylock-plugin and windowtolayer..."
-# ロック画面の背景で cmatrix を動かす。swaylock-plugin が背景プログラムを動かし、windowtolayer が alacritty を背景レイヤーにする
+# ロック画面の背景で端末アニメーションを動かす。swaylock-plugin が背景プログラムを動かし、windowtolayer が alacritty を背景レイヤーにする
+# アニメーションは lock-bg.sh がロックのたびに入っているものからランダムに選ぶ
 # foot は swaylock-plugin の上で描けない（上流 issue #31）ため alacritty を使う。AUR パッケージなので失敗しても止めない
-paru -S --needed --noconfirm alacritty cmatrix || true
+paru -S --needed --noconfirm alacritty cmatrix asciiquarium tty-clock || true
 paru -S --needed --noconfirm swaylock-plugin windowtolayer || true
+paru -S --needed --noconfirm neo-matrix pipes.sh lavat cbonsai || true
 
 echo ""
 echo "Installing wscreensavers..."
