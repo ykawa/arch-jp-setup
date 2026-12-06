@@ -1,7 +1,9 @@
 #!/bin/bash
-# スクリーンセーバー wscreensavers（Wayland ネイティブ）と画面ロック swaylock-effects を入れ、wscreensavers のユーザーサービスを有効にする
+# スクリーンセーバー wscreensavers（Wayland ネイティブ）と画面ロック swaylock-plugin / swaylock-effects を入れ、wscreensavers のユーザーサービスを有効にする
 # Noctalia の cmatrix スクリーンセーバー（dot.config/noctalia/config.toml の idle.behavior.cmatrix）は無効にしてある
-# swaylock の設定（dot.config/swaylock/config）は 0050-link-configs.sh がリンクする
+# 放置 15 分で wscreensavers がセーバーを出し（ロックはしない）、30 分で Noctalia の idle.behavior.swaylock が
+# ~/.config/swaylock-plugin/lock-screen.sh でロックする（背景で lock-bg.sh が選んだ端末アニメーションが動く。足りない物があれば swaylock-effects で固定背景）
+# swaylock / swaylock-plugin の設定（dot.config/swaylock, dot.config/swaylock-plugin）は 0050-link-configs.sh がリンクする
 set -e
 
 echo "================================"
@@ -17,6 +19,15 @@ if pacman -Q swaylock-effects swaylock-effects-git 2>/dev/null | grep -q .; then
 else
     paru -S --needed --noconfirm swaylock-effects || true
 fi
+
+echo ""
+echo "Installing swaylock-plugin and windowtolayer..."
+# ロック画面の背景で端末アニメーションを動かす。swaylock-plugin が背景プログラムを動かし、windowtolayer が alacritty を背景レイヤーにする
+# アニメーションは lock-bg.sh がロックのたびに入っているものからランダムに選ぶ
+# foot は swaylock-plugin の上で描けない（上流 issue #31）ため alacritty を使う。AUR パッケージなので失敗しても止めない
+paru -S --needed --noconfirm alacritty cmatrix asciiquarium tty-clock || true
+paru -S --needed --noconfirm swaylock-plugin windowtolayer || true
+paru -S --needed --noconfirm neo-matrix pipes.sh lavat cbonsai || true
 
 echo ""
 echo "Installing wscreensavers..."
@@ -35,11 +46,29 @@ echo "Enabling wscreensavers user service..."
 systemctl --user enable wscreensavers.service
 
 echo ""
+echo "Configuring wscreensavers..."
+# ロックは Noctalia + lock-screen.sh に任せる。wscreensavers に swaylock でロックさせると、セーバーが swaylock の下に隠れて見えず、
+# pauseMediaOnLock がロック時にかけたミュートを解除後に戻さない（音が出なくなる）ため、どちらも無効にする
+# ctl set は起動中のデーモン経由でしか保存されないので、止まっていれば config.json を直接書き換える
+WSS_CONFIG="$HOME/.config/wscreensavers/config.json"
+if systemctl --user is-active --quiet wscreensavers.service; then
+    wscreensavers ctl set lockEnabled false >/dev/null
+    wscreensavers ctl set pauseMediaOnLock false >/dev/null
+elif [ -f "$WSS_CONFIG" ] && command -v jq >/dev/null 2>&1; then
+    tmp=$(mktemp)
+    jq '.lockEnabled = false | .pauseMediaOnLock = false' "$WSS_CONFIG" >"$tmp" && mv "$tmp" "$WSS_CONFIG"
+else
+    echo "注意: wscreensavers の設定がまだ無いため、初回起動後に次を実行してください:"
+    echo "  wscreensavers ctl set lockEnabled false; wscreensavers ctl set pauseMediaOnLock false"
+fi
+
+echo ""
 echo "================================"
 echo "  Screensaver setup completed!"
 echo "================================"
 echo ""
 echo "wscreensavers は次回ログインから起動します。"
 echo "今すぐ起動する場合: systemctl --user start wscreensavers.service"
-echo "画面ロックは ~/.config/wscreensavers/config.json の lockEnabled / lockProvider（swaylock）で設定します。"
+echo "画面ロックは Noctalia の idle.behavior.swaylock（30 分）が ~/.config/swaylock-plugin/lock-screen.sh を呼びます。"
+echo "ロック画面の確認: bash ~/.config/swaylock-plugin/lock-screen.sh --grace 20sec（20 秒間はキー/マウスで解除可）"
 echo ""

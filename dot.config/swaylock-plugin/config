@@ -1,0 +1,20 @@
+# swaylock-plugin 用 (2026-12-04 作成)。swaylock-effects 専用の screenshots/effect-*/clock/timestr/datestr は使えない
+# 背景は lock-screen.sh が windowtolayer + foot + cmatrix を渡す
+# 背景プログラムの下地(alacritty が透けても灰色にならないよう黒)
+color=000000
+ignore-empty-password
+disable-caps-lock-text
+font=Noto Sans CJK JP
+indicator-idle-visible
+indicator-radius=120
+indicator-thickness=20
+ring-color=4C566A
+key-hl-color=A3BE8C
+line-color=2E3440
+separator-color=3B4252
+inside-color=3B4252CC
+bs-hl-color=A3BE8C
+layout-bg-color=3B4252
+layout-border-color=4C566A
+layout-text-color=D8DEE9
+text-color=D8DEE9

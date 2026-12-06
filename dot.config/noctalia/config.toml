@@ -119,8 +119,16 @@ address = "Tokyo"
 enabled = true
 
 [idle]
-behavior_order = [ "cmatrix", "screen-off" ]
+behavior_order = [ "cmatrix", "swaylock", "screen-off" ]
 pre_action_fade_seconds = 2.0
+
+# 2026-12-04 ロックは wscreensavers から分離: wscreensavers はセーバーのみ(15分)、30分で swaylock
+# (wscreensavers に swaylock を任せるとセーバーが ext-session-lock の下に隠れ、解除後もミュートが残るため)
+[idle.behavior.swaylock]
+action = "command"
+enabled = true
+timeout = 1800.0
+command = "bash ~/.config/swaylock-plugin/lock-screen.sh"
 
 [idle.behavior.screen-off]
 action = "screen_off"
