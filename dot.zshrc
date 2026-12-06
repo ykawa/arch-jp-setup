@@ -483,6 +483,19 @@ ccol() {
   cut -c1-${COLUMNS}
 }
 
+# Display file with syntax highlighting if bat is available, otherwise use cat
+c() {
+  if builtin command -v bat >/dev/null 2>&1; then
+    if [ -t 1 ]; then
+      bat "$@"
+    else
+      bat --paging=never "$@"
+    fi
+  else
+    command cat "$@"
+  fi
+}
+
 # Open nvim in the current directory, or the given files (Omarchy `n`)
 n() {
   if [ "$#" -eq 0 ]; then command nvim . ; else command nvim "$@"; fi
@@ -629,12 +642,12 @@ if [[ -n "${precmd_functions}" ]]; then
   preexec_functions+=(custom_preexec)
 else
   # Fallback to direct function definition
-  precmd() { custom_precmd "$@" }
-  preexec() { custom_preexec "$@" }
+  precmd() { custom_precmd "$@"; }
+  preexec() { custom_preexec "$@"; }
 fi
 
-# Periodic function: Show git stash list every 10 minutes
-PERIOD=600
+# Periodic function: Show git stash list every 1 hour
+PERIOD=3600
 periodic() {
   # Check if git command exists
   if ! builtin command -v git >/dev/null 2>&1; then
@@ -677,4 +690,3 @@ fi
 # Local Configuration
 # =============================================================================
 [ -e $HOME/.zshrc_local ] && . $HOME/.zshrc_local
-
