@@ -79,22 +79,39 @@ else
         master br0
 fi
 
+# Make the bridge win the autoconnect race against other profiles for
+# $ETH_IFACE; otherwise br0 never gets a port and NetworkManager-wait-online
+# times out at boot.
+nmcli connection modify br0 connection.autoconnect-priority 10
+nmcli connection modify "$SLAVE_CON" connection.autoconnect-priority 10
+
+# Collect competing standalone profiles before activation: once the slave
+# takes the device, the old profile is no longer active and can't be found.
+mapfile -t OLD_CONS < <(
+    {
+        nmcli -g NAME,DEVICE connection show --active \
+            | awk -F: -v iface="$ETH_IFACE" '$2 == iface {print $1}'
+        nmcli -g NAME connection show | while IFS= read -r con; do
+            [[ "$(nmcli -g connection.interface-name,connection.master,connection.type \
+                connection show "$con" 2>/dev/null | paste -sd:)" == "$ETH_IFACE::802-3-ethernet" ]] \
+                && echo "$con"
+        done
+    } | grep -vxF -e "$SLAVE_CON" -e br0 | sort -u || true
+)
+
 # ── activate ────────────────────────────────────────────────────────────────
 info "Activating br0 (brief network interruption expected)"
 # Bring up the slave first so the bridge has a member before going live
 nmcli connection up "$SLAVE_CON"
 nmcli connection up br0
 
-# Disable the old standalone Ethernet connection so it won't compete
-OLD_CON=$(nmcli -g NAME,DEVICE connection show --active \
-    | awk -F: -v iface="$ETH_IFACE" '$2 == iface && $1 != "br0-slave-"iface {print $1}' \
-    | head -1 || true)
-if [[ -n "$OLD_CON" ]]; then
+# Disable the old standalone Ethernet connections so they won't compete
+for OLD_CON in "${OLD_CONS[@]}"; do
     info "Disabling old connection: $OLD_CON"
-    nmcli connection down "$OLD_CON" || true
+    nmcli connection down "$OLD_CON" 2>/dev/null || true
     # Prevent auto-reconnect on this interface (the slave now owns it)
     nmcli connection modify "$OLD_CON" connection.autoconnect no
-fi
+done
 
 # ── rp_filter ───────────────────────────────────────────────────────────────
 SYSCTL_FILE="/etc/sysctl.d/99-libvirt-br0.conf"
