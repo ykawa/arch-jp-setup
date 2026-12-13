@@ -97,20 +97,35 @@ else
             master br0
     fi
 
+    # Make the bridge win the autoconnect race against other profiles for
+    # $ETH_IFACE; otherwise br0 never gets a port and NetworkManager-wait-online
+    # times out at boot.
+    nmcli connection modify br0 connection.autoconnect-priority 10
+    nmcli connection modify "$SLAVE_CON" connection.autoconnect-priority 10
+
+    # Collect competing standalone profiles before activation: once the slave
+    # takes the device, the old profile is no longer active and can't be found.
+    mapfile -t OLD_CONS < <(
+        {
+            nmcli -g NAME,DEVICE connection show --active \
+                | awk -F: -v iface="$ETH_IFACE" '$2 == iface {print $1}'
+            nmcli -g NAME connection show | while IFS= read -r con; do
+                [[ "$(nmcli -g connection.interface-name,connection.master,connection.type \
+                    connection show "$con" 2>/dev/null | paste -sd:)" == "$ETH_IFACE::802-3-ethernet" ]] \
+                    && echo "$con"
+            done
+        } | grep -vxF -e "$SLAVE_CON" -e br0 | sort -u || true
+    )
+
     echo "Activating br0 (brief network interruption expected)..."
     nmcli connection up "$SLAVE_CON"
     nmcli connection up br0
 
-    # Disable the old standalone Ethernet connection so it won't compete
-    OLD_CON=$(nmcli -g NAME,DEVICE connection show --active \
-        | awk -F: -v iface="$ETH_IFACE" -v slave="$SLAVE_CON" \
-            '$2 == iface && $1 != slave {print $1}' \
-        | head -1 || true)
-    if [[ -n "$OLD_CON" ]]; then
+    for OLD_CON in "${OLD_CONS[@]}"; do
         echo "Disabling old connection: $OLD_CON"
-        nmcli connection down "$OLD_CON" || true
+        nmcli connection down "$OLD_CON" 2>/dev/null || true
         nmcli connection modify "$OLD_CON" connection.autoconnect no
-    fi
+    done
 fi
 echo ""
 
