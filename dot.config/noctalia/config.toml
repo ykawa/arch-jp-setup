@@ -22,6 +22,12 @@ app_grid = false
 sort_by_usage = true
 auto_paste = "off"
 
+[shell.window_switcher]
+# Alt+Tab (niri / Umbriel keybinds): carousel, compact, icons, or grid
+style = "grid"
+# Most recently used first, so a quick Alt+Tab returns to the previous window
+mru = true
+
 [accessibility]
 # Enlarge launcher, clipboard, control center and other panels (bar is unaffected);
 # the clipboard panel has no size option of its own

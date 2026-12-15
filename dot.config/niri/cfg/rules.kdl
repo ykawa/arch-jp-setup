@@ -1,13 +1,11 @@
 // ────────────── Window Rules ──────────────
 // https://github.com/YaLTeR/niri/wiki/Configuration:-Window-Rules
 
-// Noctalia wallpaper layer: place behind all other layers
 layer-rule {
     match namespace="^noctalia-wallpaper*"
     place-within-backdrop true
 }
 
-// Noctalia v5 settings window: open floating
 window-rule {
     match app-id="dev.noctalia.Noctalia"
     open-floating true
@@ -15,50 +13,32 @@ window-rule {
     default-window-height { fixed 920; }
 }
 
-// Rounded corners for all windows
 window-rule {
     geometry-corner-radius 8
     clip-to-geometry true
 }
 
-// Slightly dim unfocused windows to make the focused one stand out
-// (adjust opacity toward 1.0 for less dimming; prefix with /- to disable)
 window-rule {
     match is-focused=false
     opacity 0.96
 }
 
-// Transparent terminal windows: disable focus-ring background fill
-// (prevents the focus ring color from showing through the transparent background)
-// open-maximized false: prevent terminals from opening maximized
 window-rule {
     match app-id=r#"^(Alacritty(-autostart)?|org\.wezfurlong\.wezterm|Hyper)$"#
     draw-border-with-background false
     open-maximized false
-    default-column-width { proportion 0.5; }
+    default-column-width { proportion 0.50000; }
 }
 
-// Firefox: open Picture-in-Picture as floating
 window-rule {
     match app-id=r#"firefox$"# title="^Picture-in-Picture$"
     open-floating true
 }
 
-// KeePassXC / GNOME Secrets: block from screen capture
 window-rule {
     match app-id=r#"^org\.keepassxc\.KeePassXC$"#
     match app-id=r#"^org\.gnome\.World\.Secrets$"#
     block-out-from "screen-capture"
-}
-
-// MComix: floating manga reader, bottom-left position
-window-rule {
-    match app-id=r#"MComix"#
-    open-floating true
-    default-column-width {}
-    // default-column-width { fixed 1600; }
-    // default-window-height { fixed 1200; }
-    // default-floating-position x=280 y=80 relative-to="bottom-left"
 }
 
 window-rule {
@@ -67,21 +47,18 @@ window-rule {
     default-column-width {}
 }
 
-// galculator: floating with natural size
 window-rule {
     match app-id="galculator"
     open-floating true
     default-column-width {}
 }
 
-// Screensaver (Noctalia idle → 主ターミナルを app-id screensaver で開いて cmatrix)
 window-rule {
     match app-id="^screensaver$"
     open-fullscreen true
     geometry-corner-radius 0
 }
 
-// Show Me The Key: floating key display at the bottom center
 window-rule {
     match title="^Floating Window - Show Me The Key$"
     open-floating true
@@ -91,7 +68,39 @@ window-rule {
 }
 
 window-rule {
-  match app-id=r#"^io.github.celluloid_player.Celluloid"#
-  open-floating true
-  default-column-width {}
+    match app-id=r#"^io.github.celluloid_player.Celluloid"#
+    open-floating true
+    default-column-width { fixed 1280; }
+    default-window-height { fixed 720; }
+    default-floating-position x=128 y=96 relative-to="bottom-left"
+}
+
+window-rule {
+    match app-id=r#"^com.github.rafostar.Clapper"#
+    open-floating true
+    default-column-width { fixed 1280; }
+    default-window-height { fixed 720; }
+    default-floating-position x=128 y=96 relative-to="bottom-left"
+}
+
+window-rule {
+    match app-id=r#"^org.kde.haruna"#
+    open-floating true
+    default-column-width { fixed 1280; }
+    default-window-height { fixed 720; }
+    default-floating-position x=128 y=96 relative-to="bottom-left"
+}
+
+window-rule {
+    match app-id=r#"^com.github.neithern.g4music"#
+    default-column-width { proportion 0.33333; }
+    open-focused false
+}
+
+window-rule {
+    match app-id=r#"MComix"#
+    open-floating true
+    default-column-width { fixed 1600; }
+    default-window-height { fixed 1200; }
+    default-floating-position x=280 y=80 relative-to="bottom-left"
 }

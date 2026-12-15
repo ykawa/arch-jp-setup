@@ -12,16 +12,14 @@ binds {
     Mod+Return  hotkey-overlay-title="Open Terminal: 主ターミナル"        { spawn-sh "bash ~/.config/niri/launch.sh terminal"; }
     Super+Return hotkey-overlay-title="Open Terminal: 主ターミナル"       { spawn-sh "bash ~/.config/niri/launch.sh terminal"; }
     Mod+Shift+Return hotkey-overlay-title="Open Terminal: 副ターミナル"   { spawn-sh "bash ~/.config/niri/launch.sh terminal2"; }
-    // Launch Claude Code in auto mode (Omarchy Super+Shift+Ctrl+A); $HOME is untrusted, so start in ~/Work
-    Mod+Shift+Ctrl+A hotkey-overlay-title="AI Agent: Claude Code"     { spawn-sh "mkdir -p ~/Work && bash ~/.config/niri/launch.sh terminal -d ~/Work -- claude --permission-mode auto"; }
     Mod+Shift+N hotkey-overlay-title="Editor: Neovim"                  { spawn-sh "bash ~/.config/niri/launch.sh terminal -- nvim"; }
-    Mod+D       hotkey-overlay-title="App Launcher: Noctalia"             { spawn-sh "noctalia msg panel-toggle launcher"; }
-    Super+Space hotkey-overlay-title="App Launcher: Noctalia"             { spawn-sh "noctalia msg panel-toggle launcher"; }
-    Mod+Ctrl+Return hotkey-overlay-title="App Launcher: Noctalia"         { spawn-sh "noctalia msg panel-toggle launcher"; }
-    Mod+B       hotkey-overlay-title="Open Browser: ブラウザ"             { spawn-sh "bash ~/.config/niri/launch.sh browser"; }
+    Mod+D       hotkey-overlay-title="App Launcher: Noctalia"          { spawn-sh "noctalia msg panel-toggle launcher"; }
+    Super+Space hotkey-overlay-title="App Launcher: Noctalia"          { spawn-sh "noctalia msg panel-toggle launcher"; }
+    Mod+Ctrl+Return hotkey-overlay-title="App Launcher: Noctalia"      { spawn-sh "noctalia msg panel-toggle launcher"; }
+    Mod+B       hotkey-overlay-title="Open Browser: ブラウザ"            { spawn-sh "bash ~/.config/niri/launch.sh browser"; }
     Mod+E       hotkey-overlay-title="File Manager: ファイラー"           { spawn-sh "bash ~/.config/niri/launch.sh filer"; }
-    Mod+Alt+L   hotkey-overlay-title="Lock Screen: Noctalia"              { spawn-sh "noctalia msg session lock"; }
-    Alt+F4                                                                { close-window; }
+    Mod+Alt+L   hotkey-overlay-title="Lock Screen: Noctalia"           { spawn-sh "noctalia msg session lock"; }
+    Alt+F4                                                             { close-window; }
 
     // Clipboard history (Noctalia built-in)
     Alt+Ctrl+H  hotkey-overlay-title="Clipboard History: Noctalia"        { spawn-sh "noctalia msg panel-toggle clipboard"; }
@@ -167,6 +165,10 @@ binds {
 
     // ─── Overview ───
     Mod+O repeat=false { toggle-overview; }
+
+    // ─── Window Switcher (Noctalia): Alt を離すと確定 ───
+    Alt+Tab       hotkey-overlay-title="Window Switcher: Noctalia"         { spawn-sh "noctalia msg window-switcher hold"; }
+    Alt+Shift+Tab hotkey-overlay-title="Window Switcher (reverse): Noctalia" { spawn-sh "noctalia msg window-switcher hold reverse"; }
 
     // ─── Screenshots ───
     Print           { screenshot; }
