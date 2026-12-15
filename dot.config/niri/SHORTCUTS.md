@@ -13,7 +13,6 @@
 - `Mod+B` — 選んだブラウザを起動（未選択なら何もしない）
 - `Mod+E` — 選んだファイラーを起動（既定は Nautilus）
 - `Mod+Shift+N` — 主ターミナルで Neovim を起動
-- `Mod+Shift+Ctrl+A` — 主ターミナルで Claude Code を起動（`~/Work` で開始）
 - `Mod+Alt+L` — 画面をロック（Noctalia）
 - `Alt+Ctrl+H` — クリップボード履歴を開く（Noctalia）
 
@@ -28,6 +27,7 @@
 
 ## Overview & ウィンドウ操作
 - `Mod+O` — Overview を開閉
+- `Alt+Tab`, `Alt+Shift+Tab` — ウィンドウスイッチャー（Noctalia）。Alt を押したまま Tab で送り、離すと確定。素早く1回押すと直前のウィンドウへ、`Esc` で取り消し
 - `Mod+Q`, `Alt+F4` — フォーカス中ウィンドウを閉じる
 
 ## フォーカス移動
