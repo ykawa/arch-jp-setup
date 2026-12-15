@@ -690,3 +690,6 @@ fi
 # Local Configuration
 # =============================================================================
 [ -e $HOME/.zshrc_local ] && . $HOME/.zshrc_local
+
+# Claude Code: 一時ファイルを /tmp(tmpfs) ではなく /var/tmp(btrfs, 30日保持) に出力
+export CLAUDE_CODE_TMPDIR=/var/tmp
