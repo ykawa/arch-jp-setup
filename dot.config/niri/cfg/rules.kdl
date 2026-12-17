@@ -7,20 +7,20 @@ layer-rule {
 }
 
 window-rule {
-    match app-id="dev.noctalia.Noctalia"
-    open-floating true
-    default-column-width { fixed 1080; }
-    default-window-height { fixed 920; }
-}
-
-window-rule {
     geometry-corner-radius 8
     clip-to-geometry true
 }
 
 window-rule {
     match is-focused=false
-    opacity 0.96
+    opacity 0.888
+}
+
+window-rule {
+    match app-id="dev.noctalia.Noctalia"
+    open-floating true
+    default-column-width { fixed 1080; }
+    default-window-height { fixed 920; }
 }
 
 window-rule {
@@ -84,14 +84,6 @@ window-rule {
 }
 
 window-rule {
-    match app-id=r#"^org.kde.haruna"#
-    open-floating true
-    default-column-width { fixed 1280; }
-    default-window-height { fixed 720; }
-    default-floating-position x=128 y=96 relative-to="bottom-left"
-}
-
-window-rule {
     match app-id=r#"^com.github.neithern.g4music"#
     default-column-width { proportion 0.33333; }
     open-focused false
@@ -103,4 +95,10 @@ window-rule {
     default-column-width { fixed 1600; }
     default-window-height { fixed 1200; }
     default-floating-position x=280 y=80 relative-to="bottom-left"
+}
+
+window-rule {
+  match app-id=r#"Waydroid"# title=r#"^Waydroid$"#
+  // open-floating true
+  default-column-width {}
 }
