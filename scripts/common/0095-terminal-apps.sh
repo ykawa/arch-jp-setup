@@ -10,7 +10,7 @@
 # @item: tmux マルチプレクサ（foot を選べば自動で入る） @off
 # @item: screen マルチプレクサ @off
 # @bundle: alacritty zellij
-# @bundle: foot tmux
+# @bundle: foot tmux fzf
 # @release: wezterm-floating ykawa/wezterm  # private-check: allow（GitHub のアカウント名）
 # @provides: alacritty terminal alacritty Alacritty.desktop
 # @provides: foot terminal foot foot.desktop
