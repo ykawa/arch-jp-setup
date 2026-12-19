@@ -1,6 +1,7 @@
 #!/bin/bash
 # foot の起動時に、tmux の新規セッションを開くか既存のセッションへ接続するかを選ぶ（foot.ini の shell から呼ぶ）
 #
+# - ローカルで起動したときは、選択画面を出さずに新規セッションを開く（選択画面は SSH 経由のときだけ）
 # - 既存のセッションがなければ、選択画面を出さずに新規セッションを開く
 # - 選択画面は先頭が「新規セッション」で、そのまま Enter で新規。Esc なら何も開かずに foot を閉じる
 # - tmux がなければ通常のシェル、fzf がなければ新規セッションを開く
@@ -9,6 +10,21 @@
 unset TMUX TMUX_PANE
 
 command -v tmux &>/dev/null || exec "${SHELL:-/bin/bash}"
+
+# SSH 経由（waypipe など）で起動されたかを判定する。環境変数が消されている場合に備え、親プロセスもたどる
+is_remote() {
+    [ -n "${SSH_CONNECTION}${SSH_CLIENT}${SSH_TTY}" ] && return 0
+    local pid=$PPID comm
+    while [ "${pid:-0}" -gt 1 ]; do
+        comm=$(ps -o comm= -p "$pid" 2>/dev/null) || break
+        case "$comm" in sshd | sshd-session) return 0 ;; esac
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    done
+    return 1
+}
+
+# ローカルでは選択画面を出さずに新規セッションを開く
+is_remote || exec tmux new-session
 
 # 最近使った順。1列目（並べ替え用の時刻）は落とし、セッション ID を先頭に残す
 sessions=$(tmux list-sessions -F \
