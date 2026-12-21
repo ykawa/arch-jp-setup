@@ -1,6 +1,6 @@
 # swaylock-plugin 用 (2026-12-04 作成)。swaylock-effects 専用の screenshots/effect-*/clock/timestr/datestr は使えない
-# 背景は lock-screen.sh が windowtolayer + foot + cmatrix を渡す
-# 背景プログラムの下地(alacritty が透けても灰色にならないよう黒)
+# 背景は lock-screen.sh が shaderbg (lock-shader.sh) か windowtolayer + alacritty (lock-bg.sh) で渡す
+# 背景プログラムの下地(背景が透けたり起動前でも灰色にならないよう黒)
 color=000000
 ignore-empty-password
 disable-caps-lock-text

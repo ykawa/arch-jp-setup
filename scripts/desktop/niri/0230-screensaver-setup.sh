@@ -2,7 +2,7 @@
 # スクリーンセーバー wscreensavers（Wayland ネイティブ）と画面ロック swaylock-plugin / swaylock-effects を入れ、wscreensavers のユーザーサービスを有効にする
 # Noctalia の cmatrix スクリーンセーバー（dot.config/noctalia/config.toml の idle.behavior.cmatrix）は無効にしてある
 # 放置 15 分で wscreensavers がセーバーを出し（ロックはしない）、30 分で Noctalia の idle.behavior.swaylock が
-# ~/.config/swaylock-plugin/lock-screen.sh でロックする（背景で lock-bg.sh が選んだ端末アニメーションが動く。足りない物があれば swaylock-effects で固定背景）
+# ~/.config/swaylock-plugin/lock-screen.sh でロックする（背景で shaderbg のシェーダー、LOCK_BG=term なら端末アニメーションが動く。足りない物があれば swaylock-effects で固定背景）
 # swaylock / swaylock-plugin の設定（dot.config/swaylock, dot.config/swaylock-plugin）は 0050-link-configs.sh がリンクする
 set -e
 
@@ -28,6 +28,16 @@ echo "Installing swaylock-plugin and windowtolayer..."
 paru -S --needed --noconfirm alacritty cmatrix asciiquarium tty-clock || true
 paru -S --needed --noconfirm swaylock-plugin windowtolayer || true
 paru -S --needed --noconfirm neo-matrix pipes.sh lavat cbonsai || true
+
+echo ""
+echo "Installing shaderbg..."
+# ロック画面の既定の背景。lock-shader.sh が ~/.config/swaylock-plugin/shaders/*.frag（Shadertoy 形式）を描く
+# AUR には shaderbg と shaderbg-git があり衝突するので、どちらかが入っていればそのままにする
+if pacman -Q shaderbg shaderbg-git 2>/dev/null | grep -q .; then
+    echo "shaderbg は導入済みです"
+else
+    paru -S --needed --noconfirm shaderbg || true
+fi
 
 echo ""
 echo "Installing wscreensavers..."
@@ -71,4 +81,5 @@ echo "wscreensavers は次回ログインから起動します。"
 echo "今すぐ起動する場合: systemctl --user start wscreensavers.service"
 echo "画面ロックは Noctalia の idle.behavior.swaylock（30 分）が ~/.config/swaylock-plugin/lock-screen.sh を呼びます。"
 echo "ロック画面の確認: bash ~/.config/swaylock-plugin/lock-screen.sh --grace 20sec（20 秒間はキー/マウスで解除可）"
+echo "端末アニメーションの背景にする場合: LOCK_BG=term bash ~/.config/swaylock-plugin/lock-screen.sh"
 echo ""
