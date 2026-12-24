@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# ai - Claude Code / Codex を zmx のセッションで起動し、一覧から選んでアタッチする
+#
+# 使い方:
+#   ai                         セッションを fzf で選んでアタッチする
+#                              (Ctrl+\ でデタッチすると一覧に戻る。Esc で終了)
+#   ai new [作業名] [-- 引数]  今いるディレクトリで新しいセッションを作り、claude を起動する
+#        --codex               claude の代わりに codex を起動する
+#        --shell               AI を起動せず、シェルだけのセッションにする
+#        --rc                  claude を Remote Control 付きで起動する (名前はセッション名)
+#   ai ls                      一覧を表示する
+#   ai kill <名前>...          セッションを終了する
+#
+# セッション名: <プロジェクト>-<作業名>。作業名を省略すると連番になる。
+#   プロジェクトは git のトップディレクトリ名 (git の外なら今いるディレクトリ名)
+# ラベル: tool=claude|codex|shell proj=<プロジェクト> state=<状態> at=<更新時刻 HHMM>
+#   (zmx のラベルの値は英数字と -_. のみ。使えない文字は _ にする)
+#   state: idle (起動直後) / run (実行中) / wait (確認待ち) / done (完了) / exit (AI が終了)
+#   run / wait / done は ai-notify (Claude Code・Codex のフック) が書き込む
+#   ai 以外で作った zmx セッションも一覧に出る (状態は「-」)
+
+set -o pipefail
+
+# デスクトップから起動した WezTerm では、PATH に ~/.local/bin がないことがある
+[[ ":$PATH:" == *":$HOME/.local/bin:"* ]] || export PATH="$HOME/.local/bin:$PATH"
+
+die() { echo "ai: $*" >&2; exit 1; }
+
+usage() { sed -n '2,/^$/{s/^# \{0,1\}//;p}' "$0"; }
+
+# セッション名・ラベルの値に使えない文字 (空白 / = タブ) を - にする
+sanitize() {
+    local s=${1//[[:space:]\/=]/-}
+    s=${s##-}
+    echo "${s%%-}"
+}
+
+# ラベルの値に使える文字 (英数字と -_.) 以外を _ にする
+label_value() { echo "${1//[^a-zA-Z0-9._-]/_}"; }
+
+session_exists() { zmx ls --short 2>/dev/null | grep -Fxq -- "$1"; }
+
+# 今いるディレクトリと作業名からセッション名を決める (作業名が空なら空いている連番)
+session_name() {
+    local proj task n=1
+    proj=$(sanitize "$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")")
+    task=$(sanitize "$1")
+    if [[ -z $task ]]; then
+        while session_exists "$proj-$n"; do ((n++)); done
+        task=$n
+    fi
+    echo "$proj-$task"
+}
+
+# zmx クライアント (pid) が、今そのセッションに接続しているか。
+# zmx の中で別のセッションに切り替えてもコマンドラインは最初の名前のままなので、
+# セッションのソケットの接続相手 (inode) に、クライアントのソケットが含まれるかで判定する
+client_attached() {
+    local pid=$1 peers=$2 fd l
+    for fd in "/proc/$pid/fd/"*; do
+        l=$(readlink "$fd" 2>/dev/null) || continue
+        [[ $l == socket:\[*\] ]] || continue
+        l=${l#socket:[}
+        [[ $peers != *" ${l%]} "* ]] || return 0
+    done
+    return 1
+}
+
+# セッションに接続中の WezTerm ペインすべてに合図 (ユーザー変数 zmx_signal) を送り、送った数を出力する。
+# メニュー (zmx.lua) は、合図が届いたペインを「開いているペイン」とみなす。
+# ai 経由でも zmx attach の直接実行でも、起動中のクライアントを調べるので区別なく見つかる
+signal_panes() {
+    local name=$1 token=$2 p tty n=0 env seq sock peers
+    sock="$(zmx version | awk '$1 == "socket_dir" {print $2}')/$name"
+    # ss の行: ... <ソケットのパス> <inode> * <相手の inode>
+    peers=" $(ss -xH state connected 2>/dev/null | SOCK=$sock awk '
+        index($0, " " ENVIRON["SOCK"] " ") { print $NF }' | tr '\n' ' ') "
+    seq=$(printf '\033]1337;SetUserVar=zmx_signal=%s\007' "$(printf '%s' "$token" | base64 -w0)")
+    for p in $(pgrep -u "$UID" -x zmx); do
+        # デーモンも同じコマンドラインなので、標準入力が端末のものだけをクライアントとみなす
+        tty=$(readlink "/proc/$p/fd/0" 2>/dev/null)
+        [[ $tty == /dev/pts/* && -w $tty ]] || continue
+        client_attached "$p" "$peers" || continue
+        env=$(tr '\0' '\n' 2>/dev/null <"/proc/$p/environ") || continue
+        grep -q '^WEZTERM_PANE=' <<<"$env" || continue
+        # tmux / zellij の中では WezTerm まで届かない
+        ! grep -qE '^(TMUX|ZELLIJ)=.' <<<"$env" || continue
+        timeout 1 bash -c 'printf "%s" "$1" >"$2"' _ "$seq" "$tty" 2>/dev/null && n=$((n + 1))
+    done
+    echo "$n"
+}
+
+# WezTerm のタブ名をセッション名にして zmx attach を実行し、終わったら元のタブ名に戻す
+# (tmux / zellij の中では、WEZTERM_PANE が今のタブを指すとは限らないので変更しない)
+# 使い方: attach_titled <名前> <zmx attach の引数>...
+attach_titled() {
+    local name=$1 old="" titled=0 rc now
+    shift
+    if [[ -n ${WEZTERM_PANE:-} && -z ${TMUX:-} && -z ${ZELLIJ:-} ]] &&
+        command -v wezterm >/dev/null && command -v jq >/dev/null; then
+        old=$(timeout 2 wezterm cli list --format json 2>/dev/null |
+            jq -er --argjson p "$WEZTERM_PANE" '.[] | select(.pane_id == $p) | .tab_title') &&
+            timeout 2 wezterm cli set-tab-title --pane-id "$WEZTERM_PANE" "$name" >/dev/null 2>&1 &&
+            titled=1
+    fi
+    zmx attach "$@"
+    rc=$?
+    # 接続中に手動で変えられたタブ名は残す
+    if ((titled)); then
+        now=$(timeout 2 wezterm cli list --format json 2>/dev/null |
+            jq -r --argjson p "$WEZTERM_PANE" '.[] | select(.pane_id == $p) | .tab_title')
+        [[ $now != "$name" ]] ||
+            timeout 2 wezterm cli set-tab-title --pane-id "$WEZTERM_PANE" "$old" >/dev/null 2>&1
+    fi
+    return "$rc"
+}
+
+# --- 新規作成 --------------------------------------------------------------
+cmd_new() {
+    local tool=claude rc=0 task="" args=()
+    while (($#)); do
+        case $1 in
+            --codex) tool=codex ;;
+            --shell) tool=shell ;;
+            --rc) rc=1 ;;
+            --) shift; args=("$@"); break ;;
+            -h | --help) usage; exit 0 ;;
+            -*) die "不明なオプション: $1" ;;
+            *) [[ -z $task ]] || die "作業名は 1 つだけ指定してください: $1"; task=$1 ;;
+        esac
+        shift
+    done
+    [[ -z ${ZMX_SESSION:-} ]] ||
+        die "zmx セッション ($ZMX_SESSION) の中からは作成できません。Ctrl+\\ でデタッチしてから実行してください"
+    [[ $tool == shell ]] || command -v "$tool" >/dev/null || die "$tool が見つかりません"
+    ((rc)) && [[ $tool != claude ]] && die "--rc は claude でのみ使えます"
+
+    local proj name
+    proj=$(sanitize "$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")")
+    name=$(session_name "$task")
+    session_exists "$name" && die "セッション $name は既にあります (ai で選んでアタッチしてください)"
+    if [[ $tool == shell ]]; then
+        attach_titled "$name" --labels "tool=shell proj=$(label_value "$proj") at=$(date +%H%M)" "$name"
+        return
+    fi
+    ((rc)) && args=(--remote-control "$name" "${args[@]}")
+
+    # AI が終了してもセッションは残し、同じディレクトリのシェルに戻す
+    attach_titled "$name" --labels "tool=$tool proj=$(label_value "$proj") state=idle at=$(date +%H%M)" "$name" \
+        bash -c '
+            "$@"; rc=$?
+            zmx set "$ZMX_SESSION" state=exit "at=$(date +%H%M)" >/dev/null 2>&1
+            echo "[$1 は終了しました (終了コード $rc)。このシェルを exit するとセッションも終わります]"
+            exec "${SHELL:-bash}" -l' _ "$tool" "${args[@]}"
+}
+
+# --- 一覧 ------------------------------------------------------------------
+# zmx ls の各行 (タブ区切りの key=value) を、並べ替え用のキー・名前・表示用の文字列にする
+# 出力: <並び順>\t<名前>\t<表示>   並び順: 確認待ち → 完了 → 実行中 → 起動直後 → 終了 → その他
+rows() {
+    zmx ls 2>/dev/null | awk -F'\t' -v home="$HOME" '
+        {
+            delete kv
+            for (i = 1; i <= NF; i++) {
+                f = $i
+                sub(/^[^a-z]*/, "", f)          # 行頭の空白や印を除く
+                p = index(f, "=")
+                if (p) kv[substr(f, 1, p - 1)] = substr(f, p + 1)
+            }
+            if (!("name" in kv)) next
+            st = ("state" in kv) ? kv["state"] : "-"
+            order = (st == "wait") ? 0 : (st == "done") ? 1 : (st == "run") ? 2 : (st == "idle") ? 3 : (st == "exit") ? 4 : 5
+            label = (st == "wait") ? "確認待ち" : (st == "done") ? "完了    " : (st == "run") ? "実行中  " : \
+                    (st == "idle") ? "起動直後" : (st == "exit") ? "終了    " : "-       "
+            cwd = kv["cwd"]; sub(/^file:\/\/[^\/]*/, "", cwd); sub(/\/$/, "", cwd)
+            if (index(cwd, home) == 1) cwd = "~" substr(cwd, length(home) + 1)
+            tool = ("tool" in kv) ? kv["tool"] : "-"
+            at = ("at" in kv) ? kv["at"] : "----"
+            if (at ~ /^[0-9][0-9][0-9][0-9]$/) at = substr(at, 1, 2) ":" substr(at, 3); else at = "--:--"
+            printf "%d\t%s\t%s %s  %-28s %-6s 接続%s  %s\n", order, kv["name"], label, at, kv["name"], tool, kv["clients"], cwd
+        }' | sort -t$'\t' -k1,1n -k2,2
+}
+
+cmd_ls() {
+    local out
+    out=$(rows | cut -f3-)
+    [[ -n $out ]] || { echo "セッションはありません"; return; }
+    echo "$out"
+}
+
+# --- 選択してアタッチ ------------------------------------------------------
+# プレビュー: 画面の内容から末尾の空行を除き、プレビュー欄の行数分を表示する
+preview() {
+    zmx history --screen "$1" 2>/dev/null |
+        awk '{ l[NR] = $0; if ($0 ~ /[^[:space:]]/) last = NR } END { for (i = 1; i <= last; i++) print l[i] }' |
+        tail -n "${2:-40}"
+}
+
+pick() {
+    local self
+    self=$(realpath "$0")
+    rows | fzf --delimiter=$'\t' --with-nth=3 --no-sort --reverse --ansi \
+        --prompt='ai> ' \
+        --header=$'Enter: アタッチ  Ctrl-R: 更新  Esc: 終了   (デタッチ: Ctrl+\\ / 新規: ai new)' \
+        --preview="$self __preview {2} \$FZF_PREVIEW_LINES" \
+        --preview-window='right,55%,<50(down,50%)' \
+        --bind="ctrl-r:reload($self __rows)" |
+        cut -f2
+}
+
+cmd_pick() {
+    [[ -z ${ZMX_SESSION:-} ]] ||
+        die "zmx セッション ($ZMX_SESSION) の中では使えません。Ctrl+\\ でデタッチしてから実行してください"
+    command -v fzf >/dev/null || die "fzf が必要です"
+    local sel
+    while :; do
+        [[ -n $(zmx ls --short 2>/dev/null) ]] || { echo "セッションはありません (ai new で作成)"; return; }
+        sel=$(pick) || return 0
+        [[ -n $sel ]] || return 0
+        # 選んだ後に終了していたら、同名の新しいセッションを作らないよう一覧に戻る
+        if session_exists "$sel"; then
+            attach_titled "$sel" "$sel"
+        else
+            echo "セッション $sel は既に終了しています" >&2
+            sleep 1
+        fi
+    done
+}
+
+case ${1:-} in
+    "") cmd_pick ;;
+    new | n) shift; cmd_new "$@" ;;
+    ls | l) cmd_ls ;;
+    kill | k) shift; (($#)) || die "終了するセッション名を指定してください"; zmx kill "$@" ;;
+    -h | --help | help) usage ;;
+    __rows) rows ;;
+    __signal) signal_panes "$2" "$3" ;;
+    __attach) attach_titled "$2" "$2" ;;
+    __name) session_name "${2:-}" ;;
+    __preview) preview "$2" "$3" ;;
+    *) die "不明なコマンド: $1 (ai --help を参照)" ;;
+esac

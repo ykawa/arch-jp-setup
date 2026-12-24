@@ -43,6 +43,39 @@ dotfiles のインストール先は `~/.local/share/arch-jp-setup`。
 bash ~/.local/share/arch-jp-setup/scripts/tools/writeback.sh ~/Projects/arch-jp-setup
 ```
 
+## WezTerm + zmx で AI の作業を管理する
+
+WezTerm のメニューから、名前付きの zmx セッションで Claude Code / Codex / シェルを起動する。
+完了と確認待ちはデスクトップに通知され、通知をクリックするとその端末が前面に出る。
+
+### 新しい PC での準備
+
+1. `setup.sh` の端末選択で `wezterm-floating` を選ぶ（zmx も一緒に入る）。
+2. Claude Code / Codex / Copilot CLI のうち、使うものを入れる。
+3. 通知のフックを登録する。既存の設定は残り、何度実行してもよい。
+
+   ```bash
+   bash ~/.local/share/arch-jp-setup/scripts/tools/setup-ai-notify.sh
+   ```
+
+4. 起動中の AI を開き直す。Codex でフックの確認を求められたら許可する。
+
+設定済みの PC に反映する場合は、手順 1 の代わりに `paru -S --needed zmx fzf jq libnotify` と
+`bash scripts/link-configs.sh` を実行する。
+
+### 使い方
+
+- `Ctrl+Space` → `a`: メニューを開く（新規作成 / 既存セッションを開く）。作業名を空にすると連番になる
+- `Ctrl+Space` → `c`: zmx を使わない普通のタブを開く
+- `Ctrl+\`: デタッチする（セッションは残る）
+- `ai new 作業名 [--codex|--shell]`: 今いるディレクトリで作る。名前は `<プロジェクト>-<作業名>`
+- `ai` / `ai ls` / `ai kill <名前>`: 選んで開く / 一覧 / 終了
+
+### 制限
+
+- tmux / zellij の中で開いたセッションは、メニューから元のタブを見つけられず二重に開く
+- 通知のクリックで前面に出せるのは umbriel、niri、GNOME（拡張機能 Window Calls が必要）だけ
+
 ## ツール
 
 | コマンド | 内容 |
@@ -51,6 +84,7 @@ bash ~/.local/share/arch-jp-setup/scripts/tools/writeback.sh ~/Projects/arch-jp-
 | `bash ~/.local/share/arch-jp-setup/scripts/tools/writeback.sh <作業ディレクトリ>` | コピー側の編集を書き戻す。書き戻し先がクリーンで、HEAD・取得した最新の upstream・コピー時のコミットがすべて一致する場合のみ実行 |
 | `bash scripts/tools/check-private.sh [<ファイル>...]` | 個人情報（`/home/<ユーザー>`、ユーザー名、`~/.config/arch-jp-setup/private-words` の語）を検査する。引数なしではリポジトリ全体（追跡済み＋ gitignore 対象外の未追跡ファイル）が対象 |
 | `bash scripts/tools/check-private.sh --staged [<ファイル>...]` | ステージ済みの内容を検査する。ファイル指定なしではステージ済みの変更ファイルが対象 |
+| `bash scripts/tools/setup-ai-notify.sh` | Claude Code / Codex / Copilot CLI に、完了・確認待ちを通知するフックを登録する（入っているものだけ。変更前のファイルは `.backup.<日時>` に残す） |
 | `sudo bash scripts/tools/setup-br0.sh [<インターフェース>]` | 有線 LAN の上に libvirt 用のブリッジ `br0` を作る |
 | `sudo bash scripts/tools/teardown-br0.sh [--dry-run]` | `br0` を消して有線 LAN の直接接続に戻す |
 | `sudo bash scripts/tools/fix-br0.sh [--dry-run\|--undo]` | VM 起動時にホストのネットワークが切れるなど、`br0` の不具合をまとめて直す |

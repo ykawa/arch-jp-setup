@@ -6,6 +6,9 @@ local act = wezterm.action
 local auto_fit = loadfile(os.getenv('HOME') .. '/.config/wezterm/auto-fit.lua')
 if auto_fit then auto_fit()(wezterm) end
 
+-- zmx セッションの作成・選択メニュー (prefix a)
+local zmx = dofile(os.getenv('HOME') .. '/.config/wezterm/zmx.lua')(wezterm)
+
 -- niri 経由でURLを開き、ブラウザにフォーカス用のactivation tokenを渡す。
 if os.getenv('NIRI_SOCKET') then
   wezterm.on('open-uri', function(window, pane, uri)
@@ -231,6 +234,7 @@ local prefix_keys = {
   -- Window (= tab)
   { key = 'r', action = prompt('Rename window', function(window, pane, line) window:active_tab():set_title(line) end) },
   { key = 'c', action = act.SpawnTab 'CurrentPaneDomain' },
+  { key = 'a', action = zmx.menu }, -- zmx: 新規作成 / 既存セッションを開く
   { key = 'k', action = act.CloseCurrentTab { confirm = false } },
   { key = 'n', action = act.ActivateTabRelative(1) },
   { key = 'p', action = act.ActivateTabRelative(-1) },
