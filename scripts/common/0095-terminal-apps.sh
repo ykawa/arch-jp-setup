@@ -3,14 +3,16 @@
 # @group: ターミナル (端末エミュレータ / マルチプレクサ)
 # @item: alacritty 端末 Alacritty（zellij も入る）
 # @item: foot 端末 foot（tmux も入る）
-# @item: wezterm-floating 端末 WezTerm（floating pane 対応の fork 版）
+# @item: wezterm-floating 端末 WezTerm（floating pane 対応の fork 版。zmx も入る）
 # @item: kitty 端末 kitty @off
 # @item: ghostty 端末 Ghostty @off
 # @item: zellij マルチプレクサ（alacritty を選べば自動で入る） @off
 # @item: tmux マルチプレクサ（foot を選べば自動で入る） @off
 # @item: screen マルチプレクサ @off
+# @item: zmx セッション永続化（wezterm-floating を選べば自動で入る） @off
 # @bundle: alacritty zellij
 # @bundle: foot tmux fzf
+# @bundle: wezterm-floating zmx fzf jq libnotify
 # @release: wezterm-floating ykawa/wezterm  # private-check: allow（GitHub のアカウント名）
 # @provides: alacritty terminal alacritty Alacritty.desktop
 # @provides: foot terminal foot foot.desktop

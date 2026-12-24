@@ -1,0 +1,435 @@
+#!/usr/bin/env bash
+# AI エージェント (Claude Code / Codex / Cursor / Copilot) の完了・確認待ちを
+# notify-send (freedesktop D-Bus 通知) でデスクトップに通知する。
+#
+# umbriel、niri、または GNOME + 拡張機能 Window Calls (window-calls@domandoman.xyz) の環境では、
+# 通知をクリックすると、通知を出したエージェントの端末を前面に出す:
+#   - WezTerm        : 該当タブ/ペインを選択してからウィンドウをフォーカス
+#   - tmux 内        : 該当ウィンドウ/ペインを選択し、tmux クライアントの端末をフォーカス
+#   - zellij 内      : 該当ペインをフォーカスし、zellij クライアントの端末をフォーカス
+#   - zmx 内         : 今アタッチしているローカルのクライアント (zmx attach <名前>) の
+#                      端末を、上記と同じ方法でフォーカス (SSH 経由のクライアントは対象外)
+#   - それ以外の端末 : 祖先プロセスのウィンドウをフォーカス
+#
+# 使い方:
+#   ai-notify <tool> [event] [json]
+#     tool  : claude | codex | cursor | copilot
+#     event : stop | wait (省略時は JSON から判定)
+#             run  : 通知は出さず、zmx セッションの状態ラベルを「実行中」にするだけ
+#                    (Claude Code の UserPromptSubmit / PostToolUse フックから呼ぶ)
+#
+# zmx セッション内 (ZMX_SESSION あり) では、セッションのラベル state / at も更新する
+# (state=run|wait|done。ai コマンドの一覧で使う)
+#     json  : 引数で渡されなければ stdin から読む (Codex の notify は最後の引数で渡す)
+#
+# 環境変数:
+#   AI_NOTIFY_DISABLE=1      通知しない
+#   AI_NOTIFY_METHOD         dbus (既定) | osc (端末の OSC 777 を使う。クリックでのフォーカスは端末任せ)
+#   AI_NOTIFY_WAIT_URGENCY   確認待ちの urgency (既定: critical = 自動で消えない)
+#   AI_NOTIFY_TIMEOUT        完了通知を自動で閉じるまでの秒数 (既定: 60。0 でクリックするまで表示)
+#                            確認待ちは常にクリックするまで表示
+#   AI_NOTIFY_WAIT_MAX       クリックするまで表示する通知の、クリック待ちの上限秒数 (既定: 43200 = 12 時間)
+
+# Cursor の stop フックは stdout の JSON を読むので、常に空オブジェクトを返す
+finish() { echo '{}'; exit 0; }
+
+ppid_of() { awk '/^PPid:/{print $2}' "/proc/$1/status" 2>/dev/null; }
+
+# ---------------------------------------------------------------------------
+# クリック時のフォーカス処理 (バックグラウンドの待機プロセスから呼ばれる)
+# ---------------------------------------------------------------------------
+
+# ウィンドウ操作の手段 (コンポジター) を判定する
+#   umbriel : umbriel windows / umbriel msg
+#   niri  : niri msg
+#   gnome : 拡張機能 Window Calls (window-calls@domandoman.xyz) の D-Bus
+gnome_call() {
+    busctl --user --json=short call org.gnome.Shell /org/gnome/Shell/Extensions/Windows \
+        org.gnome.Shell.Extensions.Windows "$@" 2>/dev/null
+}
+# UMBRIEL_SOCKET がない・古い場合 (umbriel の外で始めた tmux など) は、今あるソケットを探す
+umbriel_ready() {
+    command -v umbriel >/dev/null || return 1
+    local s
+    for s in "${UMBRIEL_SOCKET:-}" "${XDG_RUNTIME_DIR:-/run/user/$UID}"/umbriel-*.sock; do
+        [[ -S $s ]] || continue
+        if UMBRIEL_SOCKET=$s timeout 2 umbriel windows --json >/dev/null 2>&1; then
+            export UMBRIEL_SOCKET=$s
+            return 0
+        fi
+    done
+    return 1
+}
+wm_backend() {
+    if umbriel_ready; then
+        echo umbriel
+    elif [[ -n ${NIRI_SOCKET:-} ]] && command -v niri >/dev/null; then
+        echo niri
+    elif [[ ${XDG_CURRENT_DESKTOP:-} == *GNOME* ]] && gnome_call List >/dev/null; then
+        echo gnome
+    else
+        return 1
+    fi
+}
+
+# 判定結果を WM に入れる ($(...) の中の export は残らないので、umbriel のソケットはここで確定する)
+wm_init() {
+    WM=$(wm_backend) || return 1
+    [[ $WM != umbriel ]] || umbriel_ready
+}
+
+# ウィンドウ一覧を [{id, pid, title}] の JSON で出力する
+wm_windows() {
+    case $WM in
+        umbriel) umbriel windows --json 2>/dev/null | jq -c '[.[] | {id, pid, title}]' ;;
+        niri) niri msg -j windows 2>/dev/null | jq -c '[.[] | {id, pid, title}]' ;;
+        gnome)
+            local list w id
+            list=$(gnome_call List | jq -r '.data[0]') || return 1
+            # List にタイトルが含まれない版もあるので GetTitle で補う
+            jq -c '.[] | {id, pid}' <<<"$list" | while read -r w; do
+                id=$(jq -r .id <<<"$w")
+                jq -c --arg t "$(gnome_call GetTitle u "$id" | jq -r '.data[0] // ""')" '. + {title: $t}' <<<"$w"
+            done | jq -cs .
+            ;;
+    esac
+}
+
+wm_activate() {
+    case $WM in
+        umbriel) umbriel msg window-focus "$1" >/dev/null 2>&1 ;;
+        niri) niri msg action focus-window --id "$1" >/dev/null 2>&1 ;;
+        gnome) gnome_call Activate u "$1" >/dev/null ;;
+    esac
+}
+
+# pid から祖先をたどり、最初にウィンドウを持つプロセスのウィンドウをフォーカス
+# $2 にタイトルの一部を渡すと、同じ pid のウィンドウが複数あるとき優先する
+focus_by_pid() {
+    local pid=$1 hint=${2:-} id
+    [[ -n ${WINDOWS:-} ]] || WINDOWS=$(wm_windows) || return 1
+    for _ in {1..15}; do
+        [[ -z $pid || $pid -le 1 ]] && return 1
+        id=$(jq -r --argjson p "$pid" --arg h "$hint" '
+            [.[] | select(.pid == $p)] as $w
+            | (if $h != "" then [$w[] | select(.title | contains($h))] else [] end) + $w
+            | .[0].id // empty' <<<"$WINDOWS")
+        if [[ -n $id ]]; then
+            wm_activate "$id"
+            return 0
+        fi
+        pid=$(ppid_of "$pid")
+    done
+    return 1
+}
+
+# zmx: セッションのアタッチ中クライアントの pid を、起動が新しい順に出力する。
+# zmx の中で別のセッションに切り替えてもコマンドラインは最初の名前のままなので、
+# セッションのソケットの接続相手 (inode) を持つプロセスを探す。
+# 標準入力が端末 (/dev/pts) のものだけをクライアントとみなす (デーモンを除く)
+zmx_clients() {
+    local name=$1 p fd l sock peers
+    sock="$(zmx version | awk '$1 == "socket_dir" {print $2}')/$name"
+    # ss の行: ... <ソケットのパス> <inode> * <相手の inode>
+    peers=" $(ss -xH state connected 2>/dev/null | SOCK=$sock awk '
+        index($0, " " ENVIRON["SOCK"] " ") { print $NF }' | tr '\n' ' ') "
+    for p in $(pgrep -u "$UID" -x zmx); do
+        [[ $(readlink "/proc/$p/fd/0" 2>/dev/null) == /dev/pts/* ]] || continue
+        for fd in "/proc/$p/fd/"*; do
+            l=$(readlink "$fd" 2>/dev/null) || continue
+            [[ $l == socket:\[*\] ]] || continue
+            l=${l#socket:[}
+            [[ $peers == *" ${l%]} "* ]] || continue
+            echo "$(awk '{print $22}' "/proc/$p/stat" 2>/dev/null) $p"
+            break
+        done
+    done | sort -rn | awk '{print $2}'
+}
+
+# zmx: セッション内の WEZTERM_PANE / TMUX_PANE 等はセッション作成時の値で固定され、
+# 別の端末から再アタッチすると古くなる。今アタッチしているクライアントの環境変数で
+# フォーカス処理をやり直す
+focus_zmx() {
+    local c env
+    for c in $(zmx_clients "$ZMX_SESSION"); do
+        env=$(tr '\0' '\n' <"/proc/$c/environ" 2>/dev/null) || continue
+        # SSH 経由のクライアントには、このマシンのウィンドウがない
+        grep -q '^SSH_CONNECTION=' <<<"$env" && continue
+        (
+            unset ZMX_SESSION WEZTERM_PANE WEZTERM_UNIX_SOCKET TMUX TMUX_PANE \
+                ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
+            while IFS= read -r kv; do
+                case ${kv%%=*} in
+                    WEZTERM_PANE | WEZTERM_UNIX_SOCKET | TMUX | TMUX_PANE | ZELLIJ | ZELLIJ_SESSION_NAME | ZELLIJ_PANE_ID)
+                        export "$kv" ;;
+                esac
+            done <<<"$env"
+            AI_N_CHAIN=$c
+            focus_terminal
+        ) && return 0
+    done
+    return 1
+}
+
+focus_terminal() {
+    local hint="" wez_mux=0 panes
+
+    # zmx 内: 自分の環境変数は古い可能性があるので、アタッチ中のクライアントに任せる
+    if [[ -n ${ZMX_SESSION:-} ]]; then
+        focus_zmx
+        return
+    fi
+
+    # WezTerm: タブ/ペインを選択 (WEZTERM_UNIX_SOCKET で同じ GUI インスタンスに届く)
+    if [[ -n ${WEZTERM_PANE:-} ]] && command -v wezterm >/dev/null; then
+        wezterm cli activate-pane --pane-id "$WEZTERM_PANE" >/dev/null 2>&1
+        panes=$(wezterm cli list --format json 2>/dev/null)
+        hint=$(jq -r --argjson p "$WEZTERM_PANE" '.[] | select(.pane_id == $p) | .title' <<<"$panes" 2>/dev/null)
+        # ソケットが GUI のもの (gui-sock-<pid>) でなければ、mux サーバー経由 (wezterm connect)
+        if [[ -n ${WEZTERM_UNIX_SOCKET:-} && ${WEZTERM_UNIX_SOCKET##*/} != gui-sock-* ]] &&
+            jq -e --argjson p "$WEZTERM_PANE" 'any(.[]; .pane_id == $p)' <<<"$panes" >/dev/null 2>&1; then
+            wez_mux=1
+        fi
+    fi
+
+    if [[ -n ${TMUX:-} && -n ${TMUX_PANE:-} ]]; then
+        local client cpid cname
+        client=$(tmux list-clients -t "$TMUX_PANE" -F '#{client_activity} #{client_pid} #{client_name}' 2>/dev/null |
+            sort -rn | head -1)
+        tmux select-window -t "$TMUX_PANE" 2>/dev/null
+        tmux select-pane -t "$TMUX_PANE" 2>/dev/null
+        if [[ -n $client ]]; then
+            read -r _ cpid cname <<<"$client"
+            tmux switch-client -c "$cname" -t "$TMUX_PANE" 2>/dev/null
+            focus_by_pid "$cpid" "$hint" && return
+        fi
+    fi
+
+    if [[ -n ${ZELLIJ_SESSION_NAME:-} && -n ${ZELLIJ_PANE_ID:-} ]]; then
+        # focus-pane-id は別タブのペインへは移らないので、先にペインのあるタブへ移動する
+        local tab_id
+        tab_id=$(zellij -s "$ZELLIJ_SESSION_NAME" action list-panes --json 2>/dev/null |
+            jq -r --argjson p "$ZELLIJ_PANE_ID" '.[] | select((.is_plugin | not) and .id == $p) | .tab_id' 2>/dev/null)
+        [[ -n $tab_id ]] && zellij -s "$ZELLIJ_SESSION_NAME" action go-to-tab-by-id "$tab_id" >/dev/null 2>&1
+        zellij -s "$ZELLIJ_SESSION_NAME" action focus-pane-id "terminal_$ZELLIJ_PANE_ID" >/dev/null 2>&1
+        # zellij クライアント (サーバー以外の zellij プロセス) の端末を探す。
+        # セッション名を引数に含むクライアントを優先する
+        local p named=() others=()
+        for p in $(pgrep -x zellij); do
+            local cmd
+            cmd=$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null)
+            [[ $cmd == *--server* ]] && continue
+            if [[ $cmd == *" $ZELLIJ_SESSION_NAME"* ]]; then named+=("$p"); else others+=("$p"); fi
+        done
+        for p in "${named[@]}" "${others[@]}"; do
+            focus_by_pid "$p" && return
+        done
+    fi
+
+    # WezTerm の mux サーバー経由: ペインの祖先は GUI ではなく mux サーバーなので、
+    # サーバーに接続中の GUI のうち、最後に操作されたもののウィンドウをフォーカスする
+    if ((wez_mux)); then
+        local g
+        for g in $(wezterm cli list-clients --format json 2>/dev/null |
+            jq -r --arg h "$(uname -n)" '
+                [.[] | select(.hostname == $h)]
+                | sort_by(.idle_time.secs, .idle_time.nanos) | .[].pid' 2>/dev/null); do
+            focus_by_pid "$g" "$hint" && return
+        done
+    fi
+
+    # 通知を出した時点の祖先プロセス (フック用の短命なシェルは既に消えている) を順に試す
+    local p
+    for p in ${AI_N_CHAIN:-}; do
+        [[ -d /proc/$p ]] && focus_by_pid "$p" "$hint" && return
+    done
+    return 1
+}
+
+# zmx セッションの状態ラベルを更新する (zmx の外では何もしない)
+zmx_state() {
+    [[ -n ${ZMX_SESSION:-} ]] && command -v zmx >/dev/null || return 0
+    timeout 2 zmx set "$ZMX_SESSION" "state=$1" "at=$(date +%H%M)" >/dev/null 2>&1
+    return 0
+}
+
+# 状態の更新だけ (ツールを使うたびに呼ばれるので、JSON は読まずにすぐ終わる)
+if [[ ${2:-} == run ]]; then
+    zmx_state run
+    exit 0
+fi
+
+# 確認用: 今の環境・祖先プロセスを使ってフォーカス処理だけを実行する
+if [[ ${1:-} == __focus ]]; then
+    AI_N_CHAIN="" pid=$PPID
+    for _ in {1..15}; do
+        [[ -z $pid || $pid -le 1 ]] && break
+        AI_N_CHAIN+="$pid "
+        pid=$(ppid_of "$pid")
+    done
+    wm_init || { echo "ウィンドウを操作する手段がありません (umbriel か niri、または GNOME + Window Calls 拡張が必要)" >&2; exit 1; }
+    focus_terminal
+    exit 0
+fi
+
+# 待機モード: 通知を出してクリックを待ち、クリックされたら端末をフォーカス
+if [[ ${1:-} == __wait ]]; then
+    # notify-send -p は 1 行目に通知 ID、クリックされると 2 行目にアクション名を出す
+    coproc NS { exec notify-send -p -a "$AI_N_NAME" -u "$AI_N_URGENCY" -i "$AI_N_ICON" -t "$AI_N_EXPIRE" \
+        -A "default=端末を開く" "$AI_N_TITLE" "$AI_N_MSG" 2>/dev/null; }
+    ns_pid=$NS_PID
+    read -r -t 10 nid <&"${NS[0]}" || nid=""
+    # 待つ時間: 表示時間が決まっていればその分、0 (クリックまで) なら上限まで。
+    # アクション付きの通知は時間切れでも閉じた合図が来ないことがあるので、自分で閉じる
+    if ((AI_N_EXPIRE > 0)); then limit=$((AI_N_EXPIRE / 1000)); else limit=${AI_NOTIFY_WAIT_MAX:-43200}; fi
+    if read -r -t "$limit" action <&"${NS[0]}"; then
+        [[ $action == default ]] && wm_init && focus_terminal
+    elif ((AI_N_EXPIRE > 0)) && [[ $nid =~ ^[0-9]+$ ]]; then
+        gdbus call --session --dest org.freedesktop.Notifications \
+            --object-path /org/freedesktop/Notifications \
+            --method org.freedesktop.Notifications.CloseNotification "$nid" >/dev/null 2>&1
+    fi
+    kill "$ns_pid" 2>/dev/null
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# 通常モード (各ツールのフックから呼ばれる)
+# ---------------------------------------------------------------------------
+
+tool=${1:-ai}
+shift || true
+event="" json=""
+for a in "$@"; do
+    if [[ $a == \{* ]]; then json=$a; else event=$a; fi
+done
+if [[ -z $json && ! -t 0 ]]; then
+    json=$(timeout 2 cat 2>/dev/null || true)
+fi
+[[ $json == \{* ]] || json='{}'
+
+q() { jq -r "$1 // empty" <<<"$json" 2>/dev/null | head -c 4000; }
+
+# 祖先プロセスから「どのツールか」と「エージェントの端末」を調べる
+# (Copilot が ~/.claude/settings.json をプロジェクト設定として読み、Claude 用フックを
+#  実行する場合などの取り違えを防ぐ。端末は OSC 方式で使う)
+detected="" agent_tty=""
+pid=$PPID
+for _ in {1..10}; do
+    [[ -z $pid || $pid -le 1 ]] && break
+    if [[ -z $agent_tty ]]; then
+        for fd in 0 1 2; do
+            l=$(readlink "/proc/$pid/fd/$fd" 2>/dev/null)
+            if [[ $l == /dev/pts/* && -w $l ]]; then agent_tty=$l; break; fi
+        done
+    fi
+    if [[ -z $detected ]]; then
+        # 実行ファイル名 (argv[0] と、node 等で起動されたときの argv[1]) だけを見る
+        mapfile -d '' -n 2 argv <"/proc/$pid/cmdline" 2>/dev/null
+        for a in "${argv[@]}"; do
+            case ${a##*/} in
+                copilot|copilot-*) detected=copilot ;;
+                cursor-agent*|agent) detected=cursor ;;
+                codex) detected=codex ;;
+                claude) detected=claude ;;
+            esac
+            [[ -n $detected ]] && break
+        done
+    fi
+    [[ -n $detected && -n $agent_tty ]] && break
+    pid=$(ppid_of "$pid")
+done
+[[ -n $detected ]] && tool=$detected
+
+# クリック時のフォーカス用に祖先プロセスの一覧を残す
+chain="" pid=$PPID
+for _ in {1..15}; do
+    [[ -z $pid || $pid -le 1 ]] && break
+    chain+="$pid "
+    pid=$(ppid_of "$pid")
+done
+
+case $tool in
+    claude) name="Claude Code" ;;
+    codex) name="Codex" ;;
+    cursor) name="Cursor" ;;
+    copilot) name="Copilot" ;;
+    *) name=$tool ;;
+esac
+
+[[ -z $event ]] && event=$(q '.hook_event_name // .type')
+case ${event,,} in
+    wait|notification|permissionrequest|permission*|approval*|elicitation*) kind=wait ;;
+    *) kind=stop ;;
+esac
+
+# 状態ラベルは通知を無効にしていても更新する
+if [[ $kind == wait ]]; then zmx_state wait; else zmx_state done; fi
+[[ ${AI_NOTIFY_DISABLE:-0} == 1 ]] && finish
+
+cwd=$(q '.cwd // .workspace_roots[0]')
+dir=$(basename "${cwd:-$PWD}")
+
+if [[ $kind == wait ]]; then
+    msg=$(q '.message')
+    if [[ -z $msg ]]; then
+        t=$(q '.tool_name // .toolName')
+        c=$(q '(.tool_input // .toolInput) | (.command // .cmd // .file_path // .path)')
+        msg="承認待ち: ${t:-ツール}${c:+ — $c}"
+    fi
+    title="$name: 確認待ち ($dir)"
+    urgency=${AI_NOTIFY_WAIT_URGENCY:-critical}
+    icon=dialog-question
+else
+    msg=$(q '.last_assistant_message // ."last-assistant-message"')
+    tp=$(q '.transcript_path')
+    if [[ -z $msg && -n $tp && -r $tp ]]; then
+        msg=$(tail -n 200 "$tp" | jq -r 'select(.type=="assistant") | .message.content[]? | select(.type=="text") | .text' 2>/dev/null | tail -n 20)
+    fi
+    [[ -z $msg ]] && msg=$(q '.status | select(. != "completed")')
+    [[ -z $msg ]] && msg="処理が完了しました"
+    title="$name: 完了 ($dir)"
+    urgency=normal
+    icon=dialog-information
+fi
+# 改行・連続空白を詰めて短くし、制御文字を除く
+msg=$(tr '\n\t' '  ' <<<"$msg" | tr -d '\000-\037\177' | tr -s ' ' | sed 's/^ //; s/ $//' | cut -c1-200)
+
+# 同じツール・種類の通知が 3 秒以内に重複したら 1 回にする
+lock=${XDG_RUNTIME_DIR:-/tmp}/ai-notify.$tool.$kind
+now=$(date +%s)
+last=$(cat "$lock" 2>/dev/null || echo 0)
+(( now - last < 3 )) && finish
+echo "$now" >"$lock"
+
+# --- 配信 ---------------------------------------------------------------
+send_osc() {
+    [[ -n $agent_tty && -z ${ZELLIJ:-} ]] || return 1
+    local t=${title//;/,} b=${msg//;/,}
+    local seq=$'\e]777;notify;'"$t;$b"$'\a'
+    if [[ -n ${TMUX:-} ]]; then
+        seq=$'\ePtmux;'"${seq//$'\e'/$'\e\e'}"$'\e\\'
+    fi
+    timeout 2 bash -c 'printf "%s" "$1" >"$2"' _ "$seq" "$agent_tty" 2>/dev/null
+}
+
+send_dbus() {
+    command -v notify-send >/dev/null || return 1
+    # 表示時間 (ミリ秒)。確認待ち (critical) は 0 = クリックするまで表示
+    local expire=$(( ${AI_NOTIFY_TIMEOUT:-60} * 1000 ))
+    [[ $kind == wait ]] && expire=0
+    if wm_backend >/dev/null; then
+        # クリック待ちはバックグラウンドで行い、フック自体はすぐ終わらせる
+        AI_N_NAME=$name AI_N_URGENCY=$urgency AI_N_ICON=$icon AI_N_TITLE=$title AI_N_MSG=$msg AI_N_EXPIRE=$expire \
+            AI_N_CHAIN=$chain \
+            setsid -f "$0" __wait </dev/null >/dev/null 2>&1
+    else
+        timeout 5 notify-send -a "$name" -u "$urgency" -i "$icon" -t "$expire" "$title" "$msg" >/dev/null 2>&1
+    fi
+}
+
+case ${AI_NOTIFY_METHOD:-dbus} in
+    osc) send_osc || send_dbus ;;
+    *) send_dbus ;;
+esac
+finish
