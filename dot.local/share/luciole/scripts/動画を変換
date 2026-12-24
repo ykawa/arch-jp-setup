@@ -1,0 +1,12 @@
+#!/bin/sh
+# Luciole の「スクリプト」メニューから、選択したファイルを qconv に渡す
+qconv="$HOME/.local/bin/qconv"
+if [ ! -x "$qconv" ]; then
+    notify-send "動画を変換" "qconv が見つかりません: $qconv"
+    exit 1
+fi
+
+# qconv は Nautilus のスクリプト用の環境変数も参照するため、同じ形式で渡す
+NAUTILUS_SCRIPT_SELECTED_FILE_PATHS="$(printf '%s\n' "$@")"
+export NAUTILUS_SCRIPT_SELECTED_FILE_PATHS
+exec "$qconv" video "$@"
